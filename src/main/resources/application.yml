@@ -1,0 +1,54 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tomato}
+    username: ${SPRING_DATASOURCE_USERNAME:tomato}
+    password: ${SPRING_DATASOURCE_PASSWORD:tomato_local_only}
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      auto-offset-reset: earliest
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  task:
+    scheduling:
+      pool:
+        size: 4
+springdoc:
+  swagger-ui:
+    path: /docs
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+app:
+  jwt:
+    secret: ${JWT_SECRET:}
+    expiry-seconds: ${JWT_EXPIRY_SECONDS:86400}
+  eval-actors-enabled: ${EVAL_ACTORS_ENABLED:false}
+  seed-data-enabled: ${SEED_DATA_ENABLED:false}
+  webhook:
+    secret: ${PAYMENT_WEBHOOK_SECRET:}
+    tolerance-seconds: ${PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}
+  dispatch:
+    topic: order-dispatch
+    radius-km: ${DISPATCH_RADIUS_KM:5}
+    offer-timeout-seconds: ${DISPATCH_OFFER_TIMEOUT_SECONDS:30}
+    reoffer-cooldown-seconds: ${DISPATCH_REOFFER_COOLDOWN_SECONDS:300}
+  rider:
+    offline-seconds: ${RIDER_OFFLINE_SECONDS:60}
+    default-capacity: 2
+  eta-speed-kmh: ${ETA_SPEED_KMH:20}
+  ai:
+    api-key: ${OPENROUTER_API_KEY:}
+    model: ${OPENROUTER_MODEL:}
+    base-url: ${OPENROUTER_BASE_URL:https://openrouter.ai/api/v1}
