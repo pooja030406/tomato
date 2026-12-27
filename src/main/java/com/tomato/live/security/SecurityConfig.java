@@ -76,6 +76,7 @@ CorsConfigurationSource corsConfigurationSource() {
                 .authorizeHttpRequests(a -> a
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
 .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/restaurants").permitAll()
+.requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/vite.svg").permitAll()
                         .requestMatchers("/api/auth/**", "/api/eval/actors", "/api/payments/webhook",
                                 "/docs", "/docs/**", "/swagger-ui/**", "/v3/api-docs/**", "/actuator/health/**").permitAll()
                         .anyRequest().authenticated())
