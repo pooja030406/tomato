@@ -4,7 +4,7 @@ Food-delivery dispatch backend: Java 21, Spring Boot 3.3, PostgreSQL, Redis GEO,
 
 ## Verification status
 
-- **Passed:** focused payment and order unit tests (`mvn '-Dtest=OrderServiceTest,PaymentServiceTest,MockPaymentProviderTest,UnitTest' test`).
+- **Passed:** 21 non-container backend tests, including SPA security, Kafka truststore, order and payment tests.
 - **Passed:** frontend production build (`npm run build`).
 - **Blocked:** full `mvn test`; Testcontainers could not initialize because the Docker daemon is unavailable.
   The integration tests compile, but live HTTP/database behavior was not verified here.
@@ -60,6 +60,13 @@ Swagger UI: http://localhost:8080/docs
 
 Database and broker: `SPRING_DATASOURCE_URL/USERNAME/PASSWORD`, `SPRING_DATA_REDIS_HOST/PORT`,
 `KAFKA_BOOTSTRAP_SERVERS`. Change any local default before deploying.
+
+For a remote Kafka broker, configure the existing `spring.kafka.properties.security.protocol` as
+`SSL` or `SASL_SSL` and provide Aiven's official CA certificate as a Render Secret File mounted at
+`/etc/secrets/aiven-ca.pem`. The application creates a temporary PKCS12 truststore at startup and
+uses it for Kafka producer, consumer, and admin clients without changing SASL credentials or
+hostname verification. Startup fails closed if a remote broker is configured without TLS or the
+CA file. Local Compose Kafka at `kafka:9092` remains PLAINTEXT and does not require the CA file.
 
 ## Seed accounts (password `Password123!`)
 
