@@ -30,6 +30,11 @@ public class OrderController {
         return ResponseEntity.status(result.replay() ? HttpStatus.OK : HttpStatus.CREATED).body(result.order());
     }
 
+    @GetMapping("/my-orders")
+    public List<OrderResponse> myOrders(@AuthenticationPrincipal AuthUser user) {
+        return orders.customerOrders(user);
+    }
+
     @GetMapping("/{id}")
     public OrderResponse get(@PathVariable UUID id, @AuthenticationPrincipal AuthUser user) {
         return OrderResponse.of(orders.authorized(id, user));

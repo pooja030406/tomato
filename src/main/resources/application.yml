@@ -39,6 +39,8 @@ app:
   webhook:
     secret: ${PAYMENT_WEBHOOK_SECRET:}
     tolerance-seconds: ${PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}
+  mock-payment:
+    outcome: ${MOCK_PAYMENT_OUTCOME:SUCCESS}
   dispatch:
     topic: order-dispatch
     radius-km: ${DISPATCH_RADIUS_KM:5}

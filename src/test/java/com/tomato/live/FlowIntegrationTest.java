@@ -36,6 +36,7 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "app.jwt.secret=test-secret-test-secret-test-secret-123",
         "app.webhook.secret=whsec_aiopen_r2_test",
+        "app.mock-payment.outcome=SUCCESS",
         "app.eval-actors-enabled=true",
         "app.ai.api-key="
 })
@@ -106,10 +107,11 @@ class FlowIntegrationTest {
                 """.formatted(w.id("restaurants", 0)), "Idempotency-Key", key);
     }
 
-    private Res pay(String orderId, String amount, String eventId, String secret) throws Exception {
+    private Res pay(String orderId, String paymentReference, String amount, String eventId, String type, String secret)
+            throws Exception {
         String body = """
-                {"id":"%s","type":"payment.succeeded","data":{"order_id":"%s","amount":%s}}"""
-                .formatted(eventId, orderId, amount);
+                {"id":"%s","type":"%s","data":{"order_id":"%s","payment_reference":"%s","amount":%s}}"""
+                .formatted(eventId, type, orderId, paymentReference, amount);
         String t = Long.toString(Instant.now().getEpochSecond());
         String mac = HexFormat.of().formatHex(
                 WebhookSignature.sign(secret, t, body.getBytes(StandardCharsets.UTF_8)));
@@ -122,7 +124,9 @@ class FlowIntegrationTest {
 
     private String readyOrder(World w) throws Exception {
         String id = createOrder(w, UUID.randomUUID().toString()).body().get("id").asText();
-        assertEquals(200, pay(id, "499.00", "evt_" + id, "whsec_aiopen_r2_test").status());
+        assertEquals(200, post("/api/orders/" + id + "/payments", w.token("customers", 0), "").status());
+        assertEquals("SUCCEEDED", get("/api/orders/" + id + "/payments", w.token("customers", 0))
+                .body().get("payment_status").asText());
         assertEquals(200, status(id, w.token("restaurants", 0), "ACCEPTED").status());
         assertEquals(200, status(id, w.token("restaurants", 0), "READY").status());
         return id;
@@ -178,16 +182,84 @@ class FlowIntegrationTest {
     }
 
     @Test
+    void customerOrderHistoryIsAuthenticatedCustomerScopedAndNewestFirst() throws Exception {
+        World w = world(18, 0, 1);
+        assertEquals(401, get("/api/orders/my-orders", null).status());
+        String olderId = createOrder(w, "history-old-" + UUID.randomUUID()).body().get("id").asText();
+        String newerId = createOrder(w, "history-new-" + UUID.randomUUID()).body().get("id").asText();
+
+        Res history = get("/api/orders/my-orders", w.token("customers", 0));
+        JsonNode rows = history.body();
+
+        assertEquals(200, history.status());
+        assertEquals(2, rows.size());
+        assertEquals(newerId, rows.get(0).get("id").asText());
+        assertEquals(olderId, rows.get(1).get("id").asText());
+        assertEquals("PLACED", rows.get(0).get("status").asText());
+        assertEquals("PENDING", rows.get(0).get("payment_status").asText());
+        assertEquals(499.0, rows.get(0).get("total").asDouble());
+        assertTrue(rows.get(0).hasNonNull("created_at"));
+        assertTrue(get("/api/orders/my-orders", w.token("customers", 1)).body().isEmpty());
+        assertEquals(403, get("/api/orders/my-orders", w.token("restaurants", 0)).status());
+    }
+
+    @Test
     void webhookRejectsBadInputAndIgnoresReplay() throws Exception {
         World w = world(11, 0, 1);
         String id = createOrder(w, "k1").body().get("id").asText();
+        String reference = "mock_manual_" + UUID.randomUUID();
+        jdbc.update("insert into payments(id, order_id, provider_payment_id, amount, status, created_at) "
+                        + "values (?::uuid, ?::uuid, ?, 499.00, 'PENDING', now())",
+                UUID.randomUUID().toString(), id, reference);
         String event = "evt_" + UUID.randomUUID();
-        assertEquals(400, pay(id, "499.00", event, "wrong").status());
-        assertEquals(400, pay(id, "1.00", event, "whsec_aiopen_r2_test").status());
-        assertEquals("processed", pay(id, "499.00", event, "whsec_aiopen_r2_test").body().get("status").asText());
-        assertEquals("duplicate", pay(id, "499.00", event, "whsec_aiopen_r2_test").body().get("status").asText());
+        assertEquals(400, pay(id, reference, "499.00", event, "payment.succeeded", "wrong").status());
+        assertEquals(400, pay(id, reference, "1.00", event, "payment.succeeded", "whsec_aiopen_r2_test").status());
+        assertEquals("processed", pay(id, reference, "499.00", event, "payment.succeeded", "whsec_aiopen_r2_test")
+                .body().get("status").asText());
+        assertEquals("duplicate", pay(id, reference, "499.00", event, "payment.succeeded", "whsec_aiopen_r2_test")
+                .body().get("status").asText());
         assertEquals(1, jdbc.queryForObject("select count(*) from payments where order_id = ?::uuid",
                 Integer.class, id));
+    }
+
+    @Test
+    void mockCheckoutConfirmsPaymentAndRejectsAnotherAttemptAfterSuccess() throws Exception {
+        World w = world(16, 0, 1);
+        String id = createOrder(w, UUID.randomUUID().toString()).body().get("id").asText();
+
+        Res started = post("/api/orders/" + id + "/payments", w.token("customers", 0), "");
+        Res overview = get("/api/orders/" + id + "/payments", w.token("customers", 0));
+
+        assertEquals(200, started.status());
+        assertEquals("PENDING", started.body().get("status").asText());
+        assertEquals("SUCCEEDED", overview.body().get("payment_status").asText());
+        assertEquals("SUCCEEDED", overview.body().get("attempts").get(0).get("status").asText());
+        assertTrue(overview.body().get("attempts").get(0).get("payment_reference").asText().startsWith("mock_"));
+        assertEquals(409, post("/api/orders/" + id + "/payments", w.token("customers", 0), "").status());
+        assertEquals(1, jdbc.queryForObject("select count(*) from payments where order_id = ?::uuid",
+                Integer.class, id));
+        assertEquals(200, status(id, w.token("restaurants", 0), "ACCEPTED").status());
+    }
+
+    @Test
+    void failedAttemptCannotAcceptOrderAndRetryGetsANewReference() throws Exception {
+        World w = world(17, 0, 1);
+        String id = createOrder(w, UUID.randomUUID().toString()).body().get("id").asText();
+        String firstReference = "mock_failed_" + UUID.randomUUID();
+        jdbc.update("insert into payments(id, order_id, provider_payment_id, amount, status, created_at) "
+                        + "values (?::uuid, ?::uuid, ?, 499.00, 'PENDING', now() - interval '1 minute')",
+                UUID.randomUUID().toString(), id, firstReference);
+        assertEquals("processed", pay(id, firstReference, "499.00", "evt_fail_" + id,
+                "payment.failed", "whsec_aiopen_r2_test").body().get("status").asText());
+        assertEquals(409, status(id, w.token("restaurants", 0), "ACCEPTED").status());
+
+        assertEquals(200, post("/api/orders/" + id + "/payments", w.token("customers", 0), "").status());
+        JsonNode overview = get("/api/orders/" + id + "/payments", w.token("customers", 0)).body();
+        assertEquals(2, overview.get("attempts").size());
+        assertNotEquals(firstReference, overview.get("attempts").get(0).get("payment_reference").asText());
+        assertEquals("SUCCEEDED", overview.get("attempts").get(0).get("status").asText());
+        assertEquals("FAILED", overview.get("attempts").get(1).get("status").asText());
+        assertEquals(200, status(id, w.token("restaurants", 0), "ACCEPTED").status());
     }
 
     @Test

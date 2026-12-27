@@ -11,6 +11,6 @@ public class Payment {
     @Column(name = "order_id") public UUID orderId;
     @Column(name = "provider_payment_id") public String providerPaymentId;
     public BigDecimal amount;
-    public String status;
+    @Enumerated(EnumType.STRING) public PaymentStatus status;
     @Column(name = "created_at") public Instant createdAt;
 }

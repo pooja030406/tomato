@@ -4,15 +4,10 @@ Food-delivery dispatch backend: Java 21, Spring Boot 3.3, PostgreSQL, Redis GEO,
 
 ## Verification status
 
-Written without access to Maven Central or Docker.
-
-- **Not done:** Maven build, application start, unit or integration tests, Docker image, load simulator.
-- **Done:** `V1__schema.sql` applied to PostgreSQL 16; the `SKIP LOCKED` queries and the rider load
-  constraint exercised there; Java sources checked with `javac` against placeholder library stubs (no
-  syntax or project-symbol errors found, which does not validate library API usage); YAML and the
-  Python script parsed.
-
-Run `mvn verify` before relying on it. `.github/workflows/ci.yml` does the same on GitHub.
+- **Passed:** focused payment and order unit tests (`mvn '-Dtest=OrderServiceTest,PaymentServiceTest,MockPaymentProviderTest,UnitTest' test`).
+- **Passed:** frontend production build (`npm run build`).
+- **Blocked:** full `mvn test`; Testcontainers could not initialize because the Docker daemon is unavailable.
+  The integration tests compile, but live HTTP/database behavior was not verified here.
 
 ## Architecture
 
@@ -53,8 +48,9 @@ Swagger UI: http://localhost:8080/docs
 | `JWT_EXPIRY_SECONDS` | 86400 | Token lifetime |
 | `EVAL_ACTORS_ENABLED` | false (compose: true) | Evaluation hook. Disable in production |
 | `SEED_DATA_ENABLED` | false (compose: true) | Demo accounts. Disable in production |
-| `PAYMENT_WEBHOOK_SECRET` | empty (compose: `whsec_aiopen_r2_test`) | Webhook HMAC secret |
+| `PAYMENT_WEBHOOK_SECRET` | empty (compose: `whsec_aiopen_r2_test`) | Server-side webhook HMAC secret; use a random secret outside local development |
 | `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | 300 | Timestamp window |
+| `MOCK_PAYMENT_OUTCOME` | `SUCCESS` | Mock checkout outcome: `SUCCESS` or `FAILURE` |
 | `DISPATCH_RADIUS_KM` | 5 | Search radius |
 | `DISPATCH_OFFER_TIMEOUT_SECONDS` | 30 | Offer lifetime |
 | `DISPATCH_REOFFER_COOLDOWN_SECONDS` | 300 | Before the same rider is re-offered an order |
@@ -78,12 +74,14 @@ Database and broker: `SPRING_DATASOURCE_URL/USERNAME/PASSWORD`, `SPRING_DATA_RED
 | `POST /api/eval/actors` | public when enabled |
 | `GET /api/restaurants`, `/{id}`, `/{id}/menu` | any user |
 | `PUT /api/restaurants/{id}`, `POST/PUT .../menu`, `GET .../orders` | owner, admin |
-| `POST /api/orders` (`Idempotency-Key`) | customer |
+| `POST /api/orders` (`Idempotency-Key`), `GET /api/orders/my-orders` | customer |
 | `GET /api/orders/{id}`, `/{id}/track` | participants, admin |
+| `POST /api/orders/{id}/payments` | owning customer; creates/reuses an attempt and submits a signed mock webhook |
+| `GET /api/orders/{id}/payments` | order participants, admin |
 | `POST /api/orders/{id}/status` | per transition |
 | `POST /api/riders/{id}/location`, `/offers/{offerId}/accept` or `/reject` | that rider |
 | `GET /api/riders/{id}/offers` | that rider, admin |
-| `POST /api/payments/webhook` | signed |
+| `POST /api/payments/webhook` | public endpoint; HMAC-SHA256 signature required |
 | `POST /api/support/ask` | owning customer |
 
 ## Walkthrough (needs `jq` and `openssl`)
@@ -98,9 +96,8 @@ RT=$(q .riders[0].token); RID=$(q .riders[0].id)
 for i in 0 1; do curl -s $B/api/riders/$(q .riders[$i].id)/location -H "$J" -H "Authorization: Bearer $(q .riders[$i].token)" -d '{"lat":25.242,"lng":86.984}'; done
 OID=$(curl -s $B/api/orders -H "$J" -H "Authorization: Bearer $CT" -H 'Idempotency-Key: demo-1' \
   -d "{\"restaurant_id\":\"$SID\",\"items\":[{\"name\":\"Thali\",\"quantity\":1,\"unit_price\":499}]}" | jq -r .id)
-BODY="{\"id\":\"evt_1_$OID\",\"type\":\"payment.succeeded\",\"data\":{\"order_id\":\"$OID\",\"amount\":499.00}}"
-T=$(date +%s); SIG=$(printf '%s' "$T.$BODY" | openssl dgst -sha256 -hmac whsec_aiopen_r2_test | awk '{print $NF}')
-curl -s $B/api/payments/webhook -H "X-Signature: t=$T,v1=$SIG" --data-binary "$BODY"
+curl -s -X POST $B/api/orders/$OID/payments -H "Authorization: Bearer $CT"
+curl -s $B/api/orders/$OID/payments -H "Authorization: Bearer $CT"
 for s in ACCEPTED READY; do curl -s $B/api/orders/$OID/status -H "$J" -H "Authorization: Bearer $ST" -d "{\"status\":\"$s\"}"; done
 sleep 2
 # The offer goes to the nearest rider; check both

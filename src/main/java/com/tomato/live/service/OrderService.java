@@ -89,6 +89,14 @@ public class OrderService {
         return new Created(OrderResponse.of(o), false);
     }
 
+    @Transactional(readOnly = true)
+    public List<OrderResponse> customerOrders(AuthUser user) {
+        user.require(Role.CUSTOMER);
+        return orders.findByCustomerIdOrderByCreatedAtDescIdDesc(user.id()).stream()
+                .map(OrderResponse::of)
+                .toList();
+    }
+
     private OrderItem line(UUID orderId, UUID restaurantId, Item item) {
         OrderItem line = new OrderItem();
         line.id = UUID.randomUUID();
