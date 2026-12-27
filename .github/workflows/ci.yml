@@ -19,7 +19,7 @@ jobs:
         run: docker version
 
       - name: Run Maven Verify
-        run: mvn -B verify
+        run: mvn -B -Dapi.version=1.44 verify
 
       - name: Validate Docker Compose
         run: docker compose config -q
