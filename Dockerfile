@@ -14,12 +14,26 @@ FROM maven:3.9-eclipse-temurin-21 AS backend-build
 WORKDIR /src
 
 COPY pom.xml .
-RUN mvn -B -q dependency:go-offline
+RUN attempt=1; \
+    while ! mvn -B -q dependency:go-offline; do \
+      if [ "$attempt" -ge 5 ]; then exit 1; fi; \
+      delay=$((attempt * 10)); \
+      echo "Maven dependency resolution failed; retrying in ${delay}s"; \
+      sleep "$delay"; \
+      attempt=$((attempt + 1)); \
+    done
 
 COPY src ./src
 COPY --from=frontend-build /frontend/dist ./src/main/resources/static
 
-RUN mvn -B -q package -DskipTests
+RUN attempt=1; \
+    while ! mvn -B -q package -DskipTests; do \
+      if [ "$attempt" -ge 5 ]; then exit 1; fi; \
+      delay=$((attempt * 10)); \
+      echo "Maven package failed; retrying in ${delay}s"; \
+      sleep "$delay"; \
+      attempt=$((attempt + 1)); \
+    done
 
 # Stage 3: Run application
 FROM eclipse-temurin:21-jre
