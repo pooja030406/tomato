@@ -8,6 +8,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - uses: actions/setup-java@v4
         with:
@@ -23,3 +25,6 @@ jobs:
 
       - name: Validate Docker Compose
         run: docker compose config -q
+
+      - name: Build application image
+        run: docker build -t tomato-live:ci .
