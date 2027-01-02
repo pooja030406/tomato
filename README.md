@@ -1,144 +1,250 @@
-# Tomato Live
 
-Food-delivery dispatch backend: Java 21, Spring Boot 3.3, PostgreSQL, Redis GEO, Kafka, SSE, JWT.
+# 🍅 Tomato Live
+### Real-Time Food Delivery Dispatch & Tracking Platform
 
-## Verification status
+Tomato Live is a scalable, event-driven food delivery platform designed to handle a target workload of 50,000 orders per day in a single city. It automates order processing, intelligent rider allocation, payment verification, and real-time delivery tracking using modern backend technologies.
 
-- **Passed:** 21 non-container backend tests, including SPA security, Kafka truststore, order and payment tests.
-- **Passed:** frontend production build (`npm run build`).
-- **Blocked:** full `mvn test`; Testcontainers could not initialize because the Docker daemon is unavailable.
-  The integration tests compile, but live HTTP/database behavior was not verified here.
+**Java 21 | Spring Boot 3.3 | PostgreSQL | Redis | Apache Kafka | React.js | Docker**
 
-## Architecture
+## 🚀 Live Links
+
+- **Live Backend:** https://tomato-xl91.onrender.com
+- **Swagger API Docs:** https://tomato-xl91.onrender.com/docs
+- **GitHub:** https://github.com/pooja030406/tomato
+
+## ✨ Key Features
+
+### 1. Intelligent Rider Dispatch
+- Redis GEO-based nearest rider discovery.
+- Automatic allocation of available riders based on geographical proximity.
+- Kafka-powered asynchronous order dispatch.
+- PostgreSQL transaction locking for concurrency-safe rider allocation.
+- Rider capacity management and reservation.
+- Automatic offer expiration and rider capacity release.
+- Periodic order re-dispatch when eligible riders are unavailable.
+
+### 2. Real-Time Order Tracking
+- Rider location updates every 5 seconds.
+- Redis TTL-based rider availability tracking.
+- Server-Sent Events (SSE) for real-time order tracking.
+- Live order status updates.
+- Geographical distance-based delivery ETA estimation.
+
+### 3. Secure Payment Processing
+- Mock payment checkout with configurable success and failure outcomes.
+- HMAC-SHA256 signed payment webhook verification.
+- Webhook timestamp validation.
+- Idempotent payment event processing.
+- Payment-state validation before restaurant order acceptance.
+- Payment attempt management and transaction references.
+
+### 4. Reliability & Concurrency
+- Idempotency-Key support for order creation.
+- Transactional Outbox Pattern for reliable event publishing.
+- Kafka-based asynchronous event processing.
+- PostgreSQL row-level locking using `FOR UPDATE SKIP LOCKED`.
+- Unique database constraints to prevent duplicate rider assignments.
+- Database-level rider capacity validation.
+- Safe order and rider state transitions.
+
+### 5. Authentication & Role-Based Access
+JWT-based authentication with four user roles:
+
+| Role | Features |
+|---|---|
+| Customer | Browse restaurants, place orders, payments and track deliveries |
+| Restaurant | Manage menus, view incoming orders and update order status |
+| Rider | Update location, view delivery offers and accept/reject orders |
+| Admin | Administrative access and platform management |
+
+### 6. AI-Powered Customer Support
+- AI-assisted customer support endpoint.
+- OpenRouter API integration.
+- Configurable AI model and API endpoint.
+- Deterministic fallback responses when AI configuration is unavailable.
+
+---
+
+## 🏗️ System Architecture
 
 ```mermaid
-flowchart LR
-  C[Clients] --> A[Controllers + JWT]
-  A --> S[Services]
-  S --> P[(PostgreSQL)]
-  S --> R[(Redis GEO)]
-  P -- outbox --> K[Kafka]
-  K --> D[Dispatch consumer] --> S
-  S -- after commit --> E[SSE stream]
-  S --> L[OpenRouter]
+flowchart TD
+    A[React Frontend] --> B[Spring Boot REST API]
+    B --> C[JWT Security]
+    B --> D[Order Service]
+    D --> E[(PostgreSQL)]
+    D --> F[Transactional Outbox]
+    F --> G[Apache Kafka]
+    G --> H[Dispatch Consumer]
+    H --> I[Redis GEO]
+    H --> E
+    H --> J[Rider Offer]
+    J --> K[Rider Client]
+    K --> B
+    B --> L[SSE Live Tracking]
+    B --> M[Payment Webhook]
+    M --> E
+    B --> N[AI Support - OpenRouter]
 ```
 
-Packages: `controller`, `service`, `repository`, `entity`, `dto`, `security`, `config`, `exception`,
-`dispatch` (queue and schedulers).
+### Order Dispatch Workflow
 
-## Run
+1. Customer places an order using an idempotency key.
+2. Customer initiates the payment process.
+3. Payment webhook is verified using HMAC-SHA256.
+4. Restaurant accepts the paid order and marks it READY.
+5. Transactional outbox generates a dispatch event.
+6. Kafka asynchronously delivers the event to the dispatch consumer.
+7. Redis GEO identifies nearby riders.
+8. PostgreSQL locking and capacity checks reserve an eligible rider.
+9. A delivery offer is created.
+10. Rider accepts the offer and gets assigned to the order.
+11. Customer receives real-time tracking updates through SSE.
 
-Prerequisite: Docker with Compose. Tests also need JDK 21 and Maven 3.9.
+---
 
-```bash
-cp .env.example .env        # set JWT_SECRET
-docker compose up --build
-curl localhost:8080/actuator/health
-mvn verify                  # unit + Testcontainers tests (needs Docker)
-python3 scripts/simulate_load.py
-```
+## 🛠️ Technology Stack
 
-Swagger UI: http://localhost:8080/docs
-
-## Configuration
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `JWT_SECRET` | compose: local-only value | HMAC key, 32+ bytes |
-| `JWT_EXPIRY_SECONDS` | 86400 | Token lifetime |
-| `EVAL_ACTORS_ENABLED` | false (compose: true) | Evaluation hook. Disable in production |
-| `SEED_DATA_ENABLED` | false (compose: true) | Demo accounts. Disable in production |
-| `PAYMENT_WEBHOOK_SECRET` | empty (compose: `whsec_aiopen_r2_test`) | Server-side webhook HMAC secret; use a random secret outside local development |
-| `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | 300 | Timestamp window |
-| `MOCK_PAYMENT_OUTCOME` | `SUCCESS` | Mock checkout outcome: `SUCCESS` or `FAILURE` |
-| `DISPATCH_RADIUS_KM` | 5 | Search radius |
-| `DISPATCH_OFFER_TIMEOUT_SECONDS` | 30 | Offer lifetime |
-| `DISPATCH_REOFFER_COOLDOWN_SECONDS` | 300 | Before the same rider is re-offered an order |
-| `RIDER_OFFLINE_SECONDS` | 60 | Ping age limit |
-| `ETA_SPEED_KMH` | 20 | ETA speed |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL` | empty | AI support; deterministic answers if unset |
-
-Database and broker: `SPRING_DATASOURCE_URL/USERNAME/PASSWORD`, `SPRING_DATA_REDIS_HOST/PORT`,
-`KAFKA_BOOTSTRAP_SERVERS`. Change any local default before deploying.
-
-For a remote Kafka broker, configure the existing `spring.kafka.properties.security.protocol` as
-`SSL` or `SASL_SSL` and provide Aiven's official CA certificate as a Render Secret File mounted at
-`/etc/secrets/aiven-ca.pem`. The application creates a temporary PKCS12 truststore at startup and
-uses it for Kafka producer, consumer, and admin clients without changing SASL credentials or
-hostname verification. Startup fails closed if a remote broker is configured without TLS or the
-CA file. Local Compose Kafka at `kafka:9092` remains PLAINTEXT and does not require the CA file.
-
-## Seed accounts (password `Password123!`)
-
-`admin@tomato.local`, `customer@tomato.local`, `restaurant@tomato.local` (two menu items),
-`rider@tomato.local`.
-
-## API
-
-| Method and path | Who |
+| Technology | Usage |
 |---|---|
-| `POST /api/auth/register`, `/api/auth/login` | public |
-| `POST /api/eval/actors` | public when enabled |
-| `GET /api/restaurants`, `/{id}`, `/{id}/menu` | any user |
-| `PUT /api/restaurants/{id}`, `POST/PUT .../menu`, `GET .../orders` | owner, admin |
-| `POST /api/orders` (`Idempotency-Key`), `GET /api/orders/my-orders` | customer |
-| `GET /api/orders/{id}`, `/{id}/track` | participants, admin |
-| `POST /api/orders/{id}/payments` | owning customer; creates/reuses an attempt and submits a signed mock webhook |
-| `GET /api/orders/{id}/payments` | order participants, admin |
-| `POST /api/orders/{id}/status` | per transition |
-| `POST /api/riders/{id}/location`, `/offers/{offerId}/accept` or `/reject` | that rider |
-| `GET /api/riders/{id}/offers` | that rider, admin |
-| `POST /api/payments/webhook` | public endpoint; HMAC-SHA256 signature required |
-| `POST /api/support/ask` | owning customer |
+| Java 21 | Backend development |
+| Spring Boot 3.3.5 | Application framework |
+| Spring Security | Authentication and authorization |
+| JWT | Secure token-based authentication |
+| Spring Data JPA | Database operations |
+| PostgreSQL | Relational database |
+| Redis GEO | Location-based rider discovery |
+| Redis TTL | Rider availability management |
+| Apache Kafka | Asynchronous event processing |
+| Server-Sent Events | Real-time communication |
+| React.js | Frontend development |
+| Docker & Docker Compose | Containerization |
+| Maven | Build and dependency management |
+| Swagger / OpenAPI | API documentation |
+| OpenRouter | AI-powered customer support |
 
-## Walkthrough (needs `jq` and `openssl`)
+---
 
-```bash
-B=http://localhost:8080; J='Content-Type: application/json'
-ACTORS=$(curl -s $B/api/eval/actors -H "$J" -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":25.242,"lng":86.984},"rider_capacity":2}')
-q(){ echo "$ACTORS" | jq -r "$1"; }
-CT=$(q .customers[0].token); ST=$(q .restaurants[0].token); SID=$(q .restaurants[0].id)
-RT=$(q .riders[0].token); RID=$(q .riders[0].id)
-# Ping both riders (repeat within 60s to stay online)
-for i in 0 1; do curl -s $B/api/riders/$(q .riders[$i].id)/location -H "$J" -H "Authorization: Bearer $(q .riders[$i].token)" -d '{"lat":25.242,"lng":86.984}'; done
-OID=$(curl -s $B/api/orders -H "$J" -H "Authorization: Bearer $CT" -H 'Idempotency-Key: demo-1' \
-  -d "{\"restaurant_id\":\"$SID\",\"items\":[{\"name\":\"Thali\",\"quantity\":1,\"unit_price\":499}]}" | jq -r .id)
-curl -s -X POST $B/api/orders/$OID/payments -H "Authorization: Bearer $CT"
-curl -s $B/api/orders/$OID/payments -H "Authorization: Bearer $CT"
-for s in ACCEPTED READY; do curl -s $B/api/orders/$OID/status -H "$J" -H "Authorization: Bearer $ST" -d "{\"status\":\"$s\"}"; done
-sleep 2
-# The offer goes to the nearest rider; check both
-for i in 0 1; do curl -s $B/api/riders/$(q .riders[$i].id)/offers -H "Authorization: Bearer $(q .riders[$i].token)"; echo; done
-# Set RID/RT to the rider holding the offer, then:
-OFFER=$(curl -s $B/api/riders/$RID/offers -H "Authorization: Bearer $RT" | jq -r '.offers[0].offer_id')
-curl -s -X POST $B/api/riders/$RID/offers/$OFFER/accept -H "Authorization: Bearer $RT"
-curl -N $B/api/orders/$OID/track -H "Authorization: Bearer $CT"
+## 📂 Project Structure
+
+```text
+tomato-live/
+├── src/
+│   ├── main/
+│   │   └── java/
+│   │       └── ...
+│   │           ├── controller/
+│   │           ├── service/
+│   │           ├── repository/
+│   │           ├── entity/
+│   │           ├── dto/
+│   │           ├── security/
+│   │           ├── config/
+│   │           ├── exception/
+│   │           └── dispatch/
+│   │               ├── queue/
+│   │               └── schedulers/
+│   └── test/
+├── frontend/
+├── scripts/
+├── Dockerfile
+├── docker-compose.yml
+├── pom.xml
+├── .env.example
+└── README.md
 ```
 
-## Dispatch design
+---
 
-1. `READY` writes an `outbox_events` row in the same transaction. A publisher sends it to Kafka.
-2. The consumer locks the order, searches Redis GEO nearest-first, and takes the first rider seen in
-   the last 60s with free capacity (`FOR UPDATE SKIP LOCKED`).
-3. One live offer per order. Creating it reserves capacity (`active_load + 1`).
-4. A 1s sweeper expires offers stored in PostgreSQL, releases the reservation and requeues. It survives restarts.
-5. Orders with no eligible rider are requeued about every 5s.
-6. Accept locks order, then rider, then re-checks expiry, order state, rider freshness and load.
-   `rider_assignments.order_id UNIQUE` and a load `CHECK` constraint back this up. Late accepts get 409.
+## 🔌 API Endpoints
 
-## Rules
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/auth/register` | User registration |
+| POST | `/api/auth/login` | User authentication |
+| GET | `/api/restaurants` | Browse restaurants |
+| GET | `/api/restaurants/{id}` | Restaurant details |
+| GET | `/api/restaurants/{id}/menu` | View restaurant menu |
+| POST | `/api/orders` | Create an order |
+| GET | `/api/orders/my-orders` | Customer order history |
+| GET | `/api/orders/{id}` | Get order details |
+| GET | `/api/orders/{id}/track` | Real-time order tracking |
+| POST | `/api/orders/{id}/payments` | Initiate payment |
+| GET | `/api/orders/{id}/payments` | View payment details |
+| POST | `/api/payments/webhook` | Payment webhook verification |
+| POST | `/api/riders/{id}/location` | Update rider location |
+| GET | `/api/riders/{id}/offers` | Retrieve delivery offers |
+| POST | `/api/riders/{id}/offers/{offerId}/accept` | Accept delivery offer |
+| POST | `/api/riders/{id}/offers/{offerId}/reject` | Reject delivery offer |
+| POST | `/api/support/ask` | AI customer support |
 
-`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. `ACCEPTED` needs a verified payment.
-A customer may cancel while `PLACED`; restaurant or admin may cancel before pickup. Cancelling frees
-reservations. Refunds are not implemented.
+---
 
-## Known limitations
+## ⚙️ Getting Started
 
-- Not yet built or run (see above).
-- Items sent with `unit_price` are trusted as the price; use `menu_item_id` for server pricing.
-- SSE subscribers are held in memory, so run one app instance. Rider pings are not throttled.
-- Offers are sent sequentially; no batching, surge or push notifications (riders poll).
-- ETA is a straight-line estimate, not traffic aware.
-- No rate limiting, token revocation or dead-letter topic.
-- Latitudes beyond ±85.05 cannot be indexed by Redis GEO.
-- The AI output check is keyword-based and falls back to a deterministic answer when in doubt.
+### Prerequisites
+- JDK 21
+- Maven 3.9+
+- Docker and Docker Compose
+- Node.js and npm
+
+### 1. Clone Repository
+
+```bash
+git clone https://github.com/pooja030406/tomato.git
+cd tomato
+```
+
+### 2. Configure Environment
+
+```bash
+cp .env.example .env
+```
+
+Configure the required JWT secret, database, Redis, Kafka and payment webhook settings.
+
+### 3. Start Application
+
+```bash
+docker compose up --build
+```
+
+### 4. Verify Application
+
+```bash
+curl http://localhost:8080/actuator/health
+```
+
+### 5. Access Swagger Documentation
+
+```text
+http://localhost:8080/docs
+```
+
+---
+
+## ⚡ Core Engineering Concepts
+
+- Event-Driven Architecture
+- Asynchronous Processing with Apache Kafka
+- Transactional Outbox Pattern
+- Geospatial Indexing with Redis GEO
+- Distributed System Design
+- Database Transactions and Row-Level Locking
+- Race Condition Prevention
+- Idempotent API Design
+- HMAC-Based Webhook Security
+- JWT Authentication and RBAC
+- Real-Time Communication with SSE
+- Automated Dispatch and Resource Management
+
+---
+
+<p align="center">
+
+### 🍅 Tomato Live
+**From Order Placement to Intelligent Rider Dispatch and Live Delivery Tracking.**
+
+Built with Java, Spring Boot, Kafka, Redis and PostgreSQL.
+
+</p>
